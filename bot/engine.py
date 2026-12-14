@@ -176,7 +176,7 @@ def build_market(cfg: Config, px: pd.DataFrame, start="1992-01-01") -> Market:
         r, o = own(name) if name in close else (pd.Series(np.nan, close.index), pd.Series(np.nan, close.index))
         if inst.backfill:
             # Index opens before the fund listed only repeat the previous close, so use none of them.
-            br = series(inst.backfill)[0]
+            br = convert(series(inst.backfill)[0], ccy(inst.backfill), inst.currency)
             r, o = r.where(r.notna(), br), o.where(r.notna(), br)
         if inst.tracks:
             ur, uo = series(inst.tracks)
@@ -207,11 +207,12 @@ def build_market(cfg: Config, px: pd.DataFrame, start="1992-01-01") -> Market:
     starts = {f: r.first_valid_index() for f, r in close_r.items()}
     close_r = {f: r.fillna(0) for f, r in close_r.items()}
     open_r = {f: convert(series(f)[1], ccy(f), base).fillna(0) for f in funds}
+    listed = {f for f in funds if f in close and close[f].notna().any()}
     price, scale = {}, {}
     for f in funds:
         index = (1 + close_r[f]).cumprod()
         scale[f] = np.ones(len(index))
-        if f in close:
+        if f in listed:
             # Anchored at the listing price, not today's: from listing on, shares cost what they really did,
             # and no price depends on later data.
             to_base = per_unit(ccy(f), base)
@@ -228,7 +229,7 @@ def build_market(cfg: Config, px: pd.DataFrame, start="1992-01-01") -> Market:
         price=price,
         scale=scale,
         starts=starts,
-        priced=frozenset(f for f in funds if f in close),
+        priced=frozenset(listed),
         foreign=frozenset(f for f in funds if ccy(f) != base),
         repaired=repaired,
         cash=rate(cfg.instruments[cfg.cash].rate).to_numpy(),

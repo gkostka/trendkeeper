@@ -42,7 +42,7 @@ name = "Nasdaq-100 (QQQ)"
 currency = "USD"
 backfill = "^NDX"
 
-[instrument.VFITX]         # stands in for SXRM before it listed in 2009
+[instrument.VFITX]         # stands in for VAGT before it listed in 2023
 currency = "USD"
 
 [instrument."DBPG.DE"]     # Xtrackers S&P 500 2x, EUR on Xetra
@@ -61,9 +61,9 @@ leverage = 2
 cost = 0.0139              # bot.calibrate on LQQ itself: 1.39% from listing, 1.21% from 2012; the higher kept
 financing = "tbill"
 
-[instrument."SXRM.DE"]     # iShares $ Treasury 7-10yr, USD line on Xetra (hedged IBB1: open question)
-name = "Treasuries 7-10y"
-currency = "USD"
+[instrument."VAGT.DE"]     # Vanguard USD Treasury Bond (all maturities, unhedged), EUR line on Xetra
+name = "US Treasuries"
+currency = "EUR"
 backfill = "VFITX"
 
 [[strategy]]
@@ -91,7 +91,7 @@ tax_rate = 0.0             # placeholder: your rate on realized gains (open ques
 
   [[strategy.slice]]
   weight = 0.40
-  fund = "SXRM.DE"
+  fund = "VAGT.DE"
   rule = "hold"
 
 [[strategy]]
@@ -118,7 +118,7 @@ tax_rate = 0.0             # placeholder: your rate on realized gains (open ques
 
   [[strategy.slice]]
   weight = 0.40
-  fund = "SXRM.DE"
+  fund = "VAGT.DE"
   rule = "hold"
 
 [[strategy]]
@@ -151,7 +151,7 @@ tax_rate = 0.0             # placeholder: your rate on realized gains (open ques
 
   [[strategy.slice]]
   weight = 0.40
-  fund = "SXRM.DE"
+  fund = "VAGT.DE"
   rule = "hold"
 
 [[strategy]]

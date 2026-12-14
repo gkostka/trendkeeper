@@ -168,7 +168,8 @@ def test_whole_shares_are_counted_at_the_quote_after_a_split(eur):
 
 def test_no_look_ahead_in_euros(eur):
     cfg, px, market = eur
-    cut = pd.Timestamp("2018-12-31")
+    # After every fund has listed: before that, a fund's price is scaled to its listing price, a later day.
+    cut = pd.Timestamp("2024-12-31")
     full = [s for s, _ in eur_states(cfg, market) if s.day <= cut][-1]
     part = [s for s, _ in eur_states(cfg, engine.build_market(cfg, px[px.index <= cut]))][-1]
     assert full == part

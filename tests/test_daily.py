@@ -198,7 +198,7 @@ def test_a_drifted_portfolio_is_advised_to_rebalance():
     s = [engine.SliceState(fund=12000, cash=0, held=1.0), engine.SliceState(fund=9000, cash=0, held=1.0),
          engine.SliceState(fund=9000, cash=0, held=1.0)]
     advice = daily.rebalance_advice(strategy, engine.State(DAY, tuple(s)), market, i, rules)
-    assert [(a["fund"], a["action"], a["amount"]) for a in advice] == [("DBPG.DE", "sell", 3000), ("SXRM.DE", "buy", 3000)]
+    assert [(a["fund"], a["action"], a["amount"]) for a in advice] == [("DBPG.DE", "sell", 3000), ("VAGT.DE", "buy", 3000)]
     s[0] = engine.SliceState(fund=9000, cash=0, held=1.0)
     s[2] = engine.SliceState(fund=12000, cash=0, held=1.0)
     assert not daily.rebalance_advice(strategy, engine.State(DAY, tuple(s)), market, i, rules)
@@ -300,7 +300,7 @@ def test_a_new_portfolio_starts_in_cash_and_is_told_to_buy_every_fund(tmp_path):
     run(tmp_path)
     d = store.decisions(store.connect(tmp_path / "tk.db"), "mix_30_30_40", 1)[0]
     assert all(s["shares"] == 0 for s in d["slices"])
-    assert sorted(a["fund"] for a in d["advice"]) == ["DBPG.DE", "LQQ.PA", "SXRM.DE"]
+    assert sorted(a["fund"] for a in d["advice"]) == ["DBPG.DE", "LQQ.PA", "VAGT.DE"]
 
 
 def test_the_shares_held_are_counted_at_the_exchange_price(tmp_path):
@@ -353,7 +353,7 @@ tax_rate = 0.0
 
   [[strategy.slice]]
   weight = 1.0
-  fund = "SXRM.DE"
+  fund = "VAGT.DE"
   rule = "hold"
 """
     cfg_file = tmp_path / "config.toml"

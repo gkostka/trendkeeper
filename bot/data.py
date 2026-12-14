@@ -11,7 +11,7 @@ import pandas as pd
 from bot.config import FX, RATES, Config
 
 RESEARCH_TICKERS = ["SPY", "QQQ", "^NDX", "^IRX", "SSO", "QLD", "VFITX"]
-UCITS_TICKERS = ["DBPG.DE", "LQQ.PA", "SXRM.DE"]
+UCITS_TICKERS = ["DBPG.DE", "LQQ.PA", "VAGT.DE"]
 ECB = "https://data-api.ecb.europa.eu/service/data/{}?format=csvdata&startPeriod={}"
 NASDAQ = "https://api.nasdaq.com/api/quote/{}/historical?assetclass=etf&fromdate={}&limit=10"
 ECB_SERIES = {"EURUSD": "EXR/D.USD.EUR.SP00.A", "EURPLN": "EXR/D.PLN.EUR.SP00.A", "^DFR": "FM/D.U2.EUR.4F.KR.DFR.LEV"}

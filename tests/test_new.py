@@ -19,7 +19,7 @@ def test_a_preset_can_replace_the_followed_strategy(tmp_path):
     assert code == 0 and cfg.follow == ("mix_25_25_50",) and s.start_value == 50000 and cfg.start_value == 30000
     assert f"{s.start}" == "2026-10-05" and s.rebalance == "monthly"
     assert [(sl.fund, sl.weight, sl.rule) for sl in s.slices] == [
-        ("DBPG.DE", 0.25, "trend"), ("LQQ.PA", 0.25, "trend"), ("SXRM.DE", 0.5, "hold")]
+        ("DBPG.DE", 0.25, "trend"), ("LQQ.PA", 0.25, "trend"), ("VAGT.DE", 0.5, "hold")]
     assert "mix_30_30_40" in cfg.strategies  # the old one stays, for its history
     assert list(tmp_path.glob("config.toml.bak-*"))
 
