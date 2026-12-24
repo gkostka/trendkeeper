@@ -46,6 +46,8 @@ class Strategy:
     slices: tuple[Slice, ...]
     tax_rate: float
     rebalance: str | None = None
+    min_trade: float | None = None  # smallest rebalance trade, as a share of the portfolio, if not the config's
+    min_step: float = 0.0  # smallest change in a trend slice's invested share that is traded
     benchmark: bool = False
     description: str | None = None
     start_value: float | None = None  # this strategy's capital and start, if not the config's
@@ -186,6 +188,10 @@ def check(cfg: Config) -> None:
     for s in cfg.strategies.values():
         if abs(sum(sl.weight for sl in s.slices) - 1) > 1e-9:
             raise ConfigError(f"strategy {s.id}: slice weights must add up to 1")
+        if s.min_trade is not None and not 0 <= s.min_trade < 1:
+            raise ConfigError(f"strategy {s.id}: min_trade must be between 0 and 1")
+        if not 0 <= s.min_step <= 1:
+            raise ConfigError(f"strategy {s.id}: min_step must be between 0 and 1")
         if not 0 <= s.tax_rate < 1:
             raise ConfigError(f"strategy {s.id}: tax_rate must be between 0 and 1")
         for sl in s.slices:

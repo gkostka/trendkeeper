@@ -177,7 +177,7 @@ def rebalance_advice(strategy, state, market, i, rules) -> list[dict]:
     out = []
     for amount, fund in sorted(amounts):
         amount = min(amount, cash)
-        if abs(amount) >= max(rules.min_trade * total, 1e-9 * total):
+        if abs(amount) >= max(engine.min_trade(strategy, rules) * total, 1e-9 * total):
             out.append(_advice(fund, amount, market.price[fund][i] * market.scale[fund][i], "rebalance",
                                after=after[fund]))
             cash -= amount
@@ -425,12 +425,16 @@ def overview_table(run: Run, cfg, follow) -> Table:
         return "/".join(dict.fromkeys(ticker(sl.fund) for sl in cfg.strategies[sid].slices))
 
     def rules(sid):
-        trend = [sl for sl in cfg.strategies[sid].slices if sl.rule == "trend"]
+        s = cfg.strategies[sid]
+        trend = [sl for sl in s.slices if sl.rule == "trend"]
         if not trend:
             return "hold"
-        return "; ".join(dict.fromkeys(", ".join(
+        fewer = [f"steps ≥ {s.min_step:.0%}"] if s.min_step else []
+        if s.min_trade is not None:
+            fewer.append(f"rebalance ≥ {s.min_trade:.0%}")
+        return "; ".join([*dict.fromkeys(", ".join(
             [f"buffer {sl.buffer:.0%}"] * bool(sl.buffer)
-            + [f"vol cap {sl.vol_window}d × {sl.vol_scale:g}"] * bool(sl.vol_window)) or "trend only" for sl in trend))
+            + [f"vol cap {sl.vol_window}d × {sl.vol_scale:g}"] * bool(sl.vol_window)) or "trend only" for sl in trend), *fewer])
 
     def pct(by, c):
         return f"{by[c]:+.1%}" if by.get(c) is not None else ""

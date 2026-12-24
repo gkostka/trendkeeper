@@ -520,3 +520,12 @@ def test_the_next_trade_line_counts_the_buffer():
     out = line((-0.013, False), (0.009, True))
     assert "rises about 1.3% (buy)" in out and "falls about 2.9% (sell)" in out
     assert "falls about 0.3% (sell)" in line((0.003, True), buffer=0.0)
+
+
+def test_a_strategys_trade_limits_are_named_in_the_rules_column(tmp_path):
+    text = CONFIG.read_text().replace('rebalance = "monthly"', 'rebalance = "monthly"\nmin_trade = 0.05\nmin_step = 0.33', 1)
+    (tmp_path / "c.toml").write_text(text)
+    outbox = Outbox()
+    daily.run(tmp_path / "c.toml", now=EVENING, fetch=fetch, second_close=second_close, senders=outbox.senders,
+              pinger=lambda suffix="": None, data_root=tmp_path)
+    assert (tmp_path / "status.txt").read_text().count("steps ≥ 33%; rebalance ≥ 5%") == 1

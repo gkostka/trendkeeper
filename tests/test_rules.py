@@ -252,3 +252,39 @@ def test_averages_count_only_the_signals_own_sessions(eur):
         level = market.levels["SPY"]
         assert (level.iloc[-1] / level.rolling(w).mean().iloc[-1]
                 == pytest.approx(spy.iloc[-1] / spy.rolling(w).mean().iloc[-1], rel=1e-9))
+
+
+def test_min_step_skips_small_moves_but_never_all_or_nothing(eur):
+    cfg, _, market = eur
+    sl = cfg.strategies["mix_30_30_40_b2v"].slices[0]
+    raw, kept = market.target(sl), market.target(sl, 0.33)
+    moves = abs(pd.Series(kept).diff().dropna())
+    to_an_end = pd.Series(kept[1:]).isin([0.0, 1.0]).to_numpy()
+    assert (moves[(moves > 0).to_numpy() & ~to_an_end] >= 0.33).all()
+    assert all(kept[i] == raw[i] for i in range(len(raw)) if raw[i] in (0.0, 1.0))
+    assert 0 < (moves > 0).sum() < (abs(pd.Series(raw).diff()) > 0).sum()
+
+
+def test_min_step_has_no_look_ahead(eur):
+    cfg, px, market = eur
+    sl = cfg.strategies["mix_30_30_40_b2v"].slices[1]
+    part = engine.build_market(cfg, px[px.index < "2020-04-01"])
+    assert (market.target(sl, 0.33)[:len(part.dates)] == part.target(sl, 0.33)).all()
+
+
+def test_a_strategys_own_min_trade_replaces_the_configs(eur):
+    cfg, _, market = eur
+    s, rules = cfg.strategies["mix_30_30_40_b2v"], Rules.from_config(cfg)
+
+    def rebalances(**kw):
+        trades = engine.backtest(replace(s, **kw), market, rules, start="2010-01-04", value=30000)[1]
+        return sum(t.reason == "rebalance" for t in trades)
+
+    assert rebalances() == rebalances(min_trade=rules.min_trade) > rebalances(min_trade=0.10)
+
+
+@pytest.mark.parametrize("bad", ["min_trade = 1.5", "min_step = -0.1", "min_step = 2"])
+def test_config_rejects_bad_trade_limits(bad):
+    text = (HERE.parent / "bot" / "config.toml").read_text()
+    with pytest.raises(config.ConfigError, match=bad.split()[0]):
+        config.loads(text.replace('rebalance = "monthly"', f'rebalance = "monthly"\n{bad}', 1))

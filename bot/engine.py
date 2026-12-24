@@ -54,9 +54,20 @@ class Market:
             self._above[key] = self._daily(np.floor(cap * 3) / 3, 1.0)
         return self._above[key]
 
-    def target(self, sl) -> np.ndarray:
+    def target(self, sl, min_step: float = 0.0) -> np.ndarray:
         """A trend slice's invested share each day: its moving-average count, cut back in wild markets if set.
-        Both are in thirds, so their product can be in ninths (2/3 x 2/3 = 4/9)."""
+        Both are in thirds, so their product can be in ninths (2/3 x 2/3 = 4/9). Moves smaller than `min_step` are
+        skipped, except to all or nothing; walked over the whole history, so it doesn't depend on a start date."""
+        if min_step:
+            key = ("step", sl.signal, sl.windows, sl.buffer, sl.vol_window, sl.vol_scale, min_step)
+            if key not in self._above:
+                kept, now = [], 0.0
+                for want in self.target(sl):
+                    if abs(want - now) >= min_step - 1e-9 or want in (0.0, 1.0):
+                        now = want
+                    kept.append(now)
+                self._above[key] = np.array(kept)
+            return self._above[key]
         frac = self.above(sl.signal, sl.windows, sl.buffer)
         return frac * self.vol_cap(sl.signal, sl.vol_window, sl.vol_scale) if sl.vol_window else frac
 
@@ -252,6 +263,11 @@ def build_market(cfg: Config, px: pd.DataFrame, start="1992-01-01") -> Market:
     )
 
 
+def min_trade(strategy: Strategy, rules: Rules) -> float:
+    """The smallest rebalance trade, as a share of the portfolio."""
+    return rules.min_trade if strategy.min_trade is None else strategy.min_trade
+
+
 def _tax(gain: float, carry: float, rate: float) -> tuple[float, float]:
     """Tax on a realized gain, offset first by losses carried forward; returns (tax, new carry)."""
     net = gain - carry
@@ -317,7 +333,7 @@ def start_state(strategy: Strategy, market: Market, day, value: float, rules: Ru
     i = market.pos(day)
 
     def order(sl):
-        frac = 1.0 if sl.rule == "hold" else market.target(sl)[i]
+        frac = 1.0 if sl.rule == "hold" else market.target(sl, strategy.min_step)[i]
         return None if invest_holds or not frac else frac
 
     state = State(day=market.dates[i], slices=tuple(
@@ -367,7 +383,7 @@ def step(strategy: Strategy, state: State, market: Market, day, rules: Rules):
         # Sells first, so the buys can spend what they free.
         for k in sorted(range(len(slices)), key=amounts.__getitem__):
             amount = min(amounts[k], sum(s.cash for s in slices))
-            if abs(amount) > 1e-12 and abs(amount) >= rules.min_trade * total:
+            if abs(amount) > 1e-12 and abs(amount) >= min_trade(strategy, rules) * total:
                 trade(k, amount, price(k), j, when, at, "rebalance")
 
     new_month = strategy.rebalance == "monthly" and day.month != state.day.month
@@ -401,7 +417,7 @@ def step(strategy: Strategy, state: State, market: Market, day, rules: Rules):
 
     for k, sl in enumerate(strategy.slices):
         s = slices[k]
-        frac = market.target(sl)[i] if sl.rule == "trend" else 1.0
+        frac = market.target(sl, strategy.min_step)[i] if sl.rule == "trend" else 1.0
         if frac != (s.held if s.pending is None else s.pending):
             if rules.execution == "same_close":
                 trade(k, frac * s.value - s.fund, close_price(k), i, day, "close", "signal")

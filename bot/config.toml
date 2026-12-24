@@ -6,6 +6,8 @@ trade_cost = 0.0005        # per side; research value until milestone 1 measures
 fx_cost = 0.00002          # IBKR manual EUR/USD conversion: 0.002%...
 fx_min = 2.0               # ...with a minimum of about 2 per conversion
 min_trade = 0.02           # skip rebalance trades under 2% of the portfolio
+                           # a strategy can set its own min_trade, and min_step, the smallest signal move it trades:
+                           # min_trade = 0.05 with min_step = 0.33 makes about 40% fewer trades for the same result
 whole_shares = true
 start_value = 30000        # placeholder: your planned portfolio size (open question)
 cash = "EUR_CASH"
