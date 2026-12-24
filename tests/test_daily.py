@@ -506,3 +506,17 @@ def test_bad_holdings_raise_an_alert_and_advise_nothing(tmp_path, text):
     assert "holdings" in store.open_alerts(db)
     assert store.decisions(db, "mix_30_30_40_b2", 1)[0]["advice"] == []
     assert "No actions needed" not in (tmp_path / "status.txt").read_text()
+
+
+def test_the_next_trade_line_counts_the_buffer():
+    cfg = daily.config.load(CONFIG)
+
+    def line(*windows, buffer=0.02):
+        g = {"signal": "SPY", "buffer": buffer, "windows": [{"distance": d, "held": h} for d, h in windows]}
+        return daily.next_trade(cfg, [{"signals": [g]}])
+
+    assert "falls about 2.3% (sell)" in line((0.003, True), (0.03, True)) and "close" not in line((0.003, True))
+    assert "falls about 1.0% (sell)" in line((-0.01, True))  # below the average, inside the buffer: still held
+    out = line((-0.013, False), (0.009, True))
+    assert "rises about 1.3% (buy)" in out and "falls about 2.9% (sell)" in out
+    assert "falls about 0.3% (sell)" in line((0.003, True), buffer=0.0)

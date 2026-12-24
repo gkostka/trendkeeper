@@ -242,9 +242,10 @@ def signal_view(market, sl, i) -> dict:
     windows = []
     for w in sl.windows:
         ma = lv.rolling(w).mean().iloc[-1]
-        windows.append({"window": w, "distance": float(lv.iloc[-1] / ma - 1)})
+        windows.append({"window": w, "distance": float(lv.iloc[-1] / ma - 1),
+                        "held": bool(engine._above(lv, w, sl.buffer).iloc[-1])})
     view = {"signal": sl.signal, "fund": sl.fund, "count": float(market.above(sl.signal, sl.windows, sl.buffer)[i]),
-            "windows": windows}
+            "windows": windows, "buffer": sl.buffer}
     if sl.vol_window:
         view["vol_cap"] = float(market.vol_cap(sl.signal, sl.vol_window, sl.vol_scale)[i])
     return view
@@ -524,16 +525,18 @@ def next_trade(cfg, decisions) -> str:
     moves, close = [], []
     for g in signals_of(decisions).values():
         name = name_of(cfg, g["signal"]).split(" (")[0]
-        dist = [w["distance"] for w in g["windows"]]
-        if above := [x for x in dist if x > 0]:
-            moves.append(f"{name} falls about {min(above) / (1 + min(above)):.0%} (sell)")
-        if below := [x for x in dist if x <= 0]:
-            moves.append(f"{name} rises about {-max(below) / (1 + max(below)):.0%} (buy)")
-        if any(abs(x) < NEAR for x in dist):
+        # A held average sells only once the price is `buffer` below it; one not held buys at the average itself.
+        falls = [1 - (1 - g["buffer"]) / (1 + w["distance"]) for w in g["windows"] if w["held"]]
+        rises = [1 / (1 + w["distance"]) - 1 for w in g["windows"] if not w["held"]]
+        if falls:
+            moves.append(f"{name} falls about {min(falls):.1%} (sell)")
+        if rises:
+            moves.append(f"{name} rises about {min(rises):.1%} (buy)")
+        if any(x < NEAR for x in falls + rises):
             close.append(name)
     line = "Next trade if " + " or ".join(moves) + "." if moves else ""
     if close:
-        line += f" {' and '.join(close)} {'is' if len(close) == 1 else 'are'} close to an average: a trade may come soon."
+        line += f" {' and '.join(close)} {'is' if len(close) == 1 else 'are'} close to a trade."
     return line
 
 
