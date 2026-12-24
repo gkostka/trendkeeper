@@ -448,3 +448,61 @@ def test_an_ecb_download_that_fails_is_tried_again(monkeypatch):
     monkeypatch.setattr(data.urllib.request, "urlopen", lambda url, timeout: (_ for _ in ()).throw(TimeoutError()))
     with pytest.raises(TimeoutError):
         data.download_ecb(["EURUSD"], start="2026-11-01")
+
+
+def _model(day=DAY):
+    cfg = daily.config.load(CONFIG)
+    market = daily.engine.build_market(cfg, PX)
+    rules = daily.engine.Rules.from_config(cfg)
+    s = cfg.strategies["mix_30_30_40_b2"]
+    state = daily.engine.backtest(s, market, rules, start="2026-01-02", end=day + pd.Timedelta(days=1), value=1e6,
+                                  liquidate=False)[2]
+    return s, market, rules, state, market.pos(day)
+
+
+def _owned(s, state, market, i, share=0.1):
+    """A copy of the model's portfolio at `share` of its size."""
+    out = {sl.fund: x.fund * share / (market.price[sl.fund][i] * market.scale[sl.fund][i])
+           for sl, x in zip(s.slices, state.slices)}
+    return out | {"cash": sum(x.cash for x in state.slices) * share}
+
+
+def test_a_trade_missed_on_an_earlier_day_is_advised_until_the_holdings_show_it():
+    s, market, rules, state, i = _model()
+    owned = _owned(s, state, market, i)
+    assert daily.holdings_advice(s, state, market, i, rules, [], owned)[0] == []
+    # The model sold long ago and has nothing pending; you never did.
+    sold = daily.engine.replace(state, slices=(state.slices[0], daily.engine.replace(
+        state.slices[1], fund=0.0, cash=state.slices[1].value, held=0.0, lots=()), state.slices[2]))
+    (a,), total = daily.holdings_advice(s, sold, market, i, rules, [], owned)
+    assert (a["fund"], a["action"]) == ("LQQ.PA", "sell") and a["shares"] == pytest.approx(owned["LQQ.PA"], abs=0.01)
+    assert total == pytest.approx(state.value * 0.1)
+    done = owned | {"LQQ.PA": 0.0, "cash": owned["cash"] + a["amount"]}
+    assert daily.holdings_advice(s, sold, market, i, rules, [], done)[0] == []
+
+
+def test_new_cash_is_invested_without_spending_more_than_there_is():
+    s, market, rules, state, i = _model()
+    advice, total = daily.holdings_advice(s, state, market, i, rules, [], {"cash": 20000.0})
+    assert total == 20000 and {a["action"] for a in advice} == {"buy"} and len(advice) == 3
+    assert sum(a["amount"] for a in advice) * (1 + rules.cost) <= 20000
+    assert all(a["shares"] == int(a["shares"]) for a in advice)
+
+
+def test_holdings_size_the_followed_strategys_advice(tmp_path):
+    (tmp_path / "holdings.csv").write_text("fund,shares\ncash,20000\n")
+    run(tmp_path)
+    d = store.decisions(store.connect(tmp_path / "tk.db"), "mix_30_30_40_b2", 1)[0]
+    assert d["your_value"] == 20000 and 0 < sum(a["amount"] for a in d["advice"]) <= 20000
+    assert "sized to your holdings" in (tmp_path / "status.txt").read_text()
+
+
+@pytest.mark.parametrize("text", ["fund,shares\nDBPG.DE,5\n", "fund,shares\ncash,abc\n", "fund,shares\ncash,-5\n",
+                                  "fund,shares\ncash,1\ncash,2\n", "fund,shares\ncash,100\nXXX,5\n"])
+def test_bad_holdings_raise_an_alert_and_advise_nothing(tmp_path, text):
+    (tmp_path / "holdings.csv").write_text(text)
+    run(tmp_path)
+    db = store.connect(tmp_path / "tk.db")
+    assert "holdings" in store.open_alerts(db)
+    assert store.decisions(db, "mix_30_30_40_b2", 1)[0]["advice"] == []
+    assert "No actions needed" not in (tmp_path / "status.txt").read_text()

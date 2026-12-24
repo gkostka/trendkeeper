@@ -242,3 +242,13 @@ def test_config_rejects_a_bad_vol_window():
     text = (HERE.parent / "bot" / "config.toml").read_text().replace("vol_window = 20", "vol_window = 1", 1)
     with pytest.raises(config.ConfigError, match="vol_window"):
         config.loads(text)
+
+
+def test_averages_count_only_the_signals_own_sessions(eur):
+    cfg, px, market = eur
+    spy = px["SPY.close"].dropna()
+    assert len(market.dates) > len(market.levels["SPY"])  # Europe trades on some US holidays
+    for w in (200, 300):
+        level = market.levels["SPY"]
+        assert (level.iloc[-1] / level.rolling(w).mean().iloc[-1]
+                == pytest.approx(spy.iloc[-1] / spy.rolling(w).mean().iloc[-1], rel=1e-9))

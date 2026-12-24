@@ -32,12 +32,16 @@ class Market:
     def pos(self, day) -> int:
         return self.dates.get_loc(pd.Timestamp(day))
 
+    def _daily(self, s: pd.Series, before: float) -> np.ndarray:
+        """A signal's own sessions spread over `dates`, keeping the last call on days its market is shut."""
+        return s.reindex(self.dates, method="ffill").fillna(before).to_numpy()
+
     def above(self, signal: str, windows: tuple[int, ...], buffer: float) -> np.ndarray:
         """Share of `windows` averages the signal closes above, each day; computed once, causal by construction."""
         key = (signal, windows, buffer)
         if key not in self._above:
             lv = self.levels[signal]
-            self._above[key] = (sum(_above(lv, w, buffer) for w in windows) / len(windows)).to_numpy()
+            self._above[key] = self._daily(sum(_above(lv, w, buffer) for w in windows) / len(windows), 0.0)
         return self._above[key]
 
     def vol_cap(self, signal: str, window: int, scale: float) -> np.ndarray:
@@ -47,7 +51,7 @@ class Market:
         if key not in self._above:
             vol = self.levels[signal].pct_change().rolling(window).std()
             cap = (scale * vol.expanding(252).median() / vol).clip(upper=1.0).fillna(1.0)
-            self._above[key] = (np.floor(cap * 3) / 3).to_numpy()
+            self._above[key] = self._daily(np.floor(cap * 3) / 3, 1.0)
         return self._above[key]
 
     def target(self, sl) -> np.ndarray:
@@ -135,10 +139,11 @@ def build_market(cfg: Config, px: pd.DataFrame, start="1992-01-01") -> Market:
     close = px.filter(like=".close").rename(columns=lambda c: c[: -len(".close")])
     # Trading days come from market prices; rate and FX series list every calendar day.
     traded = close.drop(columns=[c for c in close if c in CALENDAR_DAY_SERIES]).notna().any(axis=1)
+    quoted = close.notna()[traded]
     close = close.ffill()[traded]
     open_ = px.filter(like=".open").rename(columns=lambda c: c[: -len(".open")])
     keep = close.index >= start
-    close, open_ = close[keep], open_.reindex(close.index[keep])
+    close, open_, quoted = close[keep], open_.reindex(close.index[keep]), quoted[keep]
     def rate(name):
         return (close[RATES[name]] / 100 / 252).shift(1).fillna(0)
 
@@ -199,7 +204,17 @@ def build_market(cfg: Config, px: pd.DataFrame, start="1992-01-01") -> Market:
         return r, o
 
     signals = {sl.signal for s in cfg.strategies.values() for sl in s.slices if sl.rule == "trend"}
-    levels = {name: (1 + series(name)[0]).cumprod() for name in signals}
+
+    def sessions(name) -> pd.Series:
+        """The days `name` itself traded, or what stands in for it before it listed. European trading days on US
+        holidays are rows too, and would shorten a 200-day average by about six real days."""
+        inst = cfg.instruments.get(name, Instrument(id=name))
+        own_days = quoted[name] if name in quoted else pd.Series(False, close.index)
+        if other := inst.backfill or inst.tracks:
+            return own_days | (sessions(other) & ~own_days.cummax())
+        return own_days
+
+    levels = {name: (1 + series(name)[0]).cumprod()[sessions(name)] for name in signals}
 
     funds = {sl.fund for s in cfg.strategies.values() for sl in s.slices}
     base = cfg.base_currency

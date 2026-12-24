@@ -184,6 +184,48 @@ def rebalance_advice(strategy, state, market, i, rules) -> list[dict]:
     return out
 
 
+def load_holdings(path: Path) -> dict[str, float] | None:
+    """holdings.csv: fund,shares rows for what you own, and a `cash` row in the base currency, which includes any
+    money market fund. None if there is no file."""
+    if not path.exists():
+        return None
+    rows = pd.read_csv(path, skipinitialspace=True)
+    if list(rows.columns) != ["fund", "shares"] or rows.fund.duplicated().any() or "cash" not in set(rows.fund):
+        raise ValueError("holdings.csv needs the columns fund,shares, each fund once, and a cash row")
+    shares = pd.to_numeric(rows.shares, errors="coerce")
+    if not (shares >= 0).all() or not 0 < shares.sum() < float("inf"):
+        raise ValueError("holdings.csv: every number must be 0 or more, and not all of them 0")
+    return dict(zip(rows.fund, shares.astype(float)))
+
+
+def holdings_advice(strategy, state, market, i, rules, model_advice, owned) -> tuple[list[dict], float]:
+    """The trades that take what you own to the model's weights once its own advice is done, and your total value.
+    The model drifts with prices as your funds do, so a gap is a trade you haven't made: it is advised every day
+    until holdings.csv shows it. Gaps under min_trade are left alone."""
+    funds = [sl.fund for sl in strategy.slices]
+    if unknown := sorted(set(owned) - set(funds) - {"cash"}):
+        raise ValueError(f"holdings.csv has {', '.join(unknown)}, which {strategy.id} doesn't hold")
+    model = dict.fromkeys(funds, 0.0)
+    for sl, s in zip(strategy.slices, state.slices):
+        model[sl.fund] += s.fund
+    for a in model_advice:
+        model[a["fund"]] += a["amount"] if a["action"] == "buy" else -a["amount"]
+    quote = {f: market.price[f][i] * market.scale[f][i] for f in model}
+    mine = {f: owned.get(f, 0.0) * quote[f] for f in model}
+    cash = owned["cash"]
+    total = cash + sum(mine.values())
+    out = []
+    for amount, f in sorted((model[f] / state.value * total - mine[f], f) for f in model):
+        amount = min(amount, cash / (1 + rules.cost))
+        shares = amount / quote[f]
+        if rules.whole_shares and model[f] > 0:
+            shares = int(shares)
+        if shares and abs(amount) >= rules.min_trade * total:
+            out.append(_advice(f, shares * quote[f], quote[f], "holdings"))
+            cash -= shares * quote[f]
+    return out, total
+
+
 def money(x: float, currency: str) -> str:
     return f"€{x:,.0f}" if currency == "EUR" else f"{x:,.0f} {currency}"
 
@@ -196,11 +238,11 @@ def describe(a: dict, cfg) -> str:
 
 
 def signal_view(market, sl, i) -> dict:
-    lv = market.levels[sl.signal]
+    lv = market.levels[sl.signal][:market.dates[i]]
     windows = []
     for w in sl.windows:
-        ma = lv.rolling(w).mean().iloc[i]
-        windows.append({"window": w, "distance": float(lv.iloc[i] / ma - 1)})
+        ma = lv.rolling(w).mean().iloc[-1]
+        windows.append({"window": w, "distance": float(lv.iloc[-1] / ma - 1)})
     view = {"signal": sl.signal, "fund": sl.fund, "count": float(market.above(sl.signal, sl.windows, sl.buffer)[i]),
             "windows": windows}
     if sl.vol_window:
@@ -222,7 +264,7 @@ def since_in(run: Run, cfg, values: pd.Series) -> dict:
     return out
 
 
-def decide(run: Run, cfg, market, strategy, rules, since=None) -> dict:
+def decide(run: Run, cfg, market, strategy, rules, since=None, owned=None) -> dict:
     i = market.pos(run.day)
     since = since or config.start(cfg, strategy)
     before_start = market.dates[market.dates < pd.Timestamp(since or run.day)]
@@ -238,6 +280,12 @@ def decide(run: Run, cfg, market, strategy, rules, since=None) -> dict:
         if strategy.rebalance == "monthly" and opens.month != run.day.month:
             advice += rebalance_advice(strategy, state, market, i, rules)
         advice.sort(key=lambda a: a["action"] != "sell")  # sells first, as the engine trades them
+    your_value = None
+    if owned and run.held_back is None:
+        try:
+            advice, your_value = holdings_advice(strategy, state, market, i, rules, advice, owned)
+        except ValueError as e:
+            run.alerts["holdings"], advice = str(e), []
     last = max((t.day for t in trades), default=None)
     return {
         "name": strategy.name,
@@ -248,6 +296,7 @@ def decide(run: Run, cfg, market, strategy, rules, since=None) -> dict:
             "trades": [{"fund": t.fund, "action": "bought" if t.amount > 0 else "sold", "reason": t.reason}
                        for t in trades if t.day == last]},
         "value": state.value,
+        "your_value": your_value,
         "since_start": values.iloc[-1] / values.iloc[0] - 1,
         "since_start_in": since_in(run, cfg, values),
         "drop_from_peak": values.iloc[-1] / values.max() - 1,
@@ -308,7 +357,7 @@ def _date(d) -> str:
     return f"{pd.Timestamp(d):%d-%m-%Y}"
 
 
-ALERT_TITLES = {"stale": "Prices are out of date", "late": "The daily run was late", "backup": "The backup is overdue",
+ALERT_TITLES = {"stale": "Prices are out of date", "late": "The daily run was late", "holdings": "Your trades can't be worked out", "backup": "The backup is overdue",
                 "holidays": "The Xetra holiday list needs next year's days", "notify": "Messages failed to send"}
 
 
@@ -497,6 +546,7 @@ def summary(run: Run, cfg, follow) -> tuple[str, dict, str]:
     ccy = cfg.base_currency
     overview, actions, market = overview_table(run, cfg, follow), action_table(run, cfg, follow), market_table(cfg, decisions)
     portfolios = [(f"{f['name']} · {money(f['value'], ccy)}"
+                   + (f" (model; yours is {money(f['your_value'], ccy)})" if f["your_value"] else "")
                    + (" · rebalanced monthly" if cfg.strategies[sid].rebalance == "monthly" else ""),
                    portfolio_table(cfg, cfg.strategies[sid], f)) for sid, f in zip(follow, decisions)]
     tracks = track_tables(run, follow)
@@ -505,10 +555,14 @@ def summary(run: Run, cfg, follow) -> tuple[str, dict, str]:
     when = f"on {_date(decisions[0]['trade_at'])}"
     if run.held_back:
         head = f"No action today: {run.held_back}, so the advice is held back. It runs again tomorrow."
+    elif "holdings" in run.alerts:
+        head = f"No trades for your holdings: {run.alerts['holdings']}"
     elif not n:
         head = f"No actions needed {when}"
     else:
         head = f"Actions needed {when}"
+        if any(f["your_value"] and f["advice"] for f in decisions):
+            head += f" ({decisions[0]['name']}: sized to your holdings, repeated until holdings.csv shows them)"
     nxt = next_trade(cfg, decisions)
     alerts = [f"{alert_title(k)}: {v}" for k, v in sorted(run.alerts.items())]
     title = f"Trendkeeper · {_date(run.day)} {run.day:%A}"
@@ -613,8 +667,16 @@ def run(cfg_file: Path | None = None, *, now: datetime | None = None, fetch=data
                 r.track[sid] = trailing(values.dropna(), r.day, px["^IRX.close"].dropna() / 100 if "^IRX.close" in px else None)
         # The benchmarks are bought at the open the earliest followed strategy was, and measured from there.
         first = min((config.start(cfg, cfg.strategies[sid]) for sid in follow if sid in cfg.strategies), default=None)
+        owned = None
+        try:
+            owned = load_holdings(root / "holdings.csv")
+        except ValueError as e:
+            r.alerts["holdings"] = str(e)
         for sid, strategy in cfg.strategies.items():
-            r.decisions[sid] = decide(r, cfg, market, strategy, rules, first if strategy.benchmark else None)
+            r.decisions[sid] = decide(r, cfg, market, strategy, rules, first if strategy.benchmark else None,
+                                      owned if sid == follow[0] else None)
+            if sid == follow[0] and "holdings" in r.alerts:
+                r.decisions[sid]["advice"] = []
             if sid in follow:
                 strategy_alerts(r, strategy, history[sid], r.decisions[sid])
         for sid, d in r.decisions.items():

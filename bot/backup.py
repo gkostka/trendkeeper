@@ -17,7 +17,7 @@ from pathlib import Path
 from bot import config
 
 KEEP = 14
-PERSONAL = ("transactions.csv", "overrides.csv")
+PERSONAL = ("holdings.csv", "transactions.csv", "overrides.csv")
 
 
 def backup(root: Path, dest: Path, scp: str | None = None, now: datetime | None = None) -> Path:
