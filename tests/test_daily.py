@@ -481,6 +481,17 @@ def test_a_trade_missed_on_an_earlier_day_is_advised_until_the_holdings_show_it(
     assert daily.holdings_advice(s, sold, market, i, rules, [], done)[0] == []
 
 
+def test_holdings_advice_uses_the_strategys_own_smallest_trade():
+    s, market, rules, state, i = _model()
+    owned = _owned(s, state, market, i)
+    gap = 0.03 * state.value * 0.1
+    owned["VAGT.DE"] -= gap / (market.price["VAGT.DE"][i] * market.scale["VAGT.DE"][i])
+    owned["cash"] += gap
+    assert [a["fund"] for a in daily.holdings_advice(s, state, market, i, rules, [], owned)[0]] == ["VAGT.DE"]
+    patient = daily.engine.replace(s, min_trade=0.05)
+    assert daily.holdings_advice(patient, state, market, i, rules, [], owned)[0] == []
+
+
 def test_new_cash_is_invested_without_spending_more_than_there_is():
     s, market, rules, state, i = _model()
     advice, total = daily.holdings_advice(s, state, market, i, rules, [], {"cash": 20000.0})

@@ -220,7 +220,7 @@ def holdings_advice(strategy, state, market, i, rules, model_advice, owned) -> t
         shares = amount / quote[f]
         if rules.whole_shares and model[f] > 0:
             shares = int(shares)
-        if shares and abs(amount) >= rules.min_trade * total:
+        if shares and abs(amount) >= engine.min_trade(strategy, rules) * total:
             out.append(_advice(f, shares * quote[f], quote[f], "holdings"))
             cash -= shares * quote[f]
     return out, total
