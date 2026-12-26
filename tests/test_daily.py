@@ -1,11 +1,11 @@
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from bot import cli, daily, store
+from bot import cli, config, daily, engine, store
 from bot.data import load_snapshot
 
 HERE = Path(__file__).parent
@@ -529,3 +529,19 @@ def test_a_strategys_trade_limits_are_named_in_the_rules_column(tmp_path):
     daily.run(tmp_path / "c.toml", now=EVENING, fetch=fetch, second_close=second_close, senders=outbox.senders,
               pinger=lambda suffix="": None, data_root=tmp_path)
     assert (tmp_path / "status.txt").read_text().count("steps ≥ 33%; rebalance ≥ 5%") == 1
+
+
+def test_the_backtest_tables_run_every_followed_strategy_from_one_day():
+    cfg = config.load(CONFIG)
+    market = engine.build_market(cfg, PX)
+    follow = ("mix_30_30_40", "mix_30_30_40_b2")
+    history = {sid: engine.backtest(cfg.strategies[sid], market, engine.Rules.from_config(cfg), start=start)[0]
+               for sid, start in zip(follow, (pd.Timestamp("1999-01-04"), pd.Timestamp("2000-08-30")))}
+
+    def starts(first):
+        got = daily.same_start(cfg, market, engine.Rules.from_config(cfg), history, follow, first, DAY)
+        return [v.index[0] for v in got.values()]
+    assert starts(date(2001, 1, 1)) == [pd.Timestamp("2000-12-29")] * 2
+    # A start too recent to cover 25 years, or before one of them has data, or none: the first day all have data.
+    for first in (date(2026, 1, 1), date(1999, 6, 1), None):
+        assert starts(first) == [pd.Timestamp("2000-08-30")] * 2

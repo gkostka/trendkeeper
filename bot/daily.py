@@ -331,6 +331,18 @@ def per_base(cfg, px, currency: str) -> pd.Series | None:
 BACKTEST_YEARS = (1, 3, 5, 10, 25)
 
 
+def same_start(cfg, market, rules, history, follow, first, day) -> dict[str, pd.Series]:
+    """The followed strategies, all run from one day: the followed start if it covers the longest period shown, else
+    the first day all of them have data. When a run starts changes its later rebalance trades, so strategies started
+    on different days differ by a few tenths of a percent a year for no other reason."""
+    followed = [sid for sid in follow if sid in history]
+    start = max(history[sid].index[0] for sid in followed)
+    if first and start < pd.Timestamp(first) <= pd.Timestamp(day) - pd.DateOffset(years=max(BACKTEST_YEARS)):
+        start = market.dates[market.dates < pd.Timestamp(first)][-1]
+    return {sid: engine.backtest(cfg.strategies[sid], market, rules, start=start, liquidate=False, invest_holds=False,
+                                 value=config.capital(cfg, cfg.strategies[sid]))[0] for sid in followed}
+
+
 def trailing(values: pd.Series, day, rate: pd.Series | None = None, years=BACKTEST_YEARS) -> dict:
     """Over the last 1 to 25 years to `day`: the return a year, the worst drop, and the Sharpe ratio (the
     return over `rate`, a yearly risk-free rate, per unit of volatility, both a year). None where the history
@@ -666,14 +678,14 @@ def run(cfg_file: Path | None = None, *, now: datetime | None = None, fetch=data
         follow = cfg.follow or (next(iter(cfg.strategies)),)
         history = {sid: engine.backtest(s, market, rules, value=config.capital(cfg, s), liquidate=False)[0]
                    for sid, s in cfg.strategies.items() if sid in follow or s.benchmark}
+        # The benchmarks are bought at the open the earliest followed strategy was, and measured from there.
+        first = min((config.start(cfg, cfg.strategies[sid]) for sid in follow if sid in cfg.strategies), default=None)
         usd = r.fx.get("USD") if cfg.base_currency != "USD" else None
         if cfg.base_currency == "USD" or usd is not None:
-            for sid, values in history.items():
+            for sid, values in {**history, **same_start(cfg, market, rules, history, follow, first, r.day)}.items():
                 if usd is not None:
                     values = values * usd.reindex(values.index, method="ffill")
                 r.track[sid] = trailing(values.dropna(), r.day, px["^IRX.close"].dropna() / 100 if "^IRX.close" in px else None)
-        # The benchmarks are bought at the open the earliest followed strategy was, and measured from there.
-        first = min((config.start(cfg, cfg.strategies[sid]) for sid in follow if sid in cfg.strategies), default=None)
         owned = None
         try:
             owned = load_holdings(root / "holdings.csv")
